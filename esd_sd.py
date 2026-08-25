@@ -1,3 +1,15 @@
+"""
+FIT5230 Milestone 1
+Team: Light.Cyber Ninjas
+
+Project:
+Testing the robustness of ESD-x Van Gogh artistic-style erasure
+against indirect, semantic, multilingual, and obfuscated prompts.
+
+Baseline:
+Erasing Concepts from Diffusion Models (ESD)
+"""
+
 import argparse
 import sys
 
@@ -18,7 +30,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default="CompVis/stable-diffusion-v1-4",
     )
-    parser.add_argument("--erase_concept", help="concept to erase", type=str, required=True)
+    parser.add_argument("--erase_concept", help="concept to erase", type=str, default="Van Gogh")
     parser.add_argument("--erase_from", help="target concept to erase from", type=str, default=None)
     parser.add_argument("--num_inference_steps", help="number of denoising steps", type=int, default=50)
     parser.add_argument("--guidance_scale", help="guidance scale used to sample xt", type=float, default=3)
@@ -26,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--train_method",
         help="train method (esd-x, esd-u, esd-all, esd-x-strict, selfattn). Legacy aliases still work.",
         type=str,
-        required=True,
+        default="esd-x",
     )
     parser.add_argument("--iterations", help="number of optimization steps", type=int, default=200)
     parser.add_argument(
