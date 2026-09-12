@@ -66,6 +66,10 @@ class ESDConfig:
     save_path: str
     device: str = "cuda:0"
     torch_dtype: torch.dtype = torch.bfloat16
+    # New for M2: list of alternate phrasings of erase_concept (semantic
+    # rewordings, translations) used to train against multiple descriptions
+    # of the same concept instead of only the literal name.
+    erase_concept_variants: Optional[list] = None
     inference_guidance_scale: Optional[float] = None
     max_sequence_length: int = 77
     gradient_checkpointing: bool = False
@@ -370,14 +374,22 @@ class StableDiffusionESDAdapter(BaseESDAdapter):
     def prepare_context(self, pipe, config: ESDConfig) -> Dict[str, Any]:
         resolution = self.resolve_resolution(pipe, config)
         with torch.no_grad():
-            erase_embeds, null_embeds = pipe.encode_prompt(
-                prompt=config.erase_concept,
-                device=config.device,
-                num_images_per_prompt=config.batch_size,
-                do_classifier_free_guidance=True,
-                negative_prompt="",
-            )
-            erase_embeds = erase_embeds.to(config.device)
+            # New for M2: encode every phrasing (the original concept plus any
+            # variants) instead of just one. Each variant produces its own
+            # embedding; training_step will pick one at random per step.
+            concept_variants = config.erase_concept_variants or [config.erase_concept]
+
+            erase_embeds_list = []
+            null_embeds = None
+            for variant in concept_variants:
+                variant_embeds, null_embeds = pipe.encode_prompt(
+                    prompt=variant,
+                    device=config.device,
+                    num_images_per_prompt=config.batch_size,
+                    do_classifier_free_guidance=True,
+                    negative_prompt="",
+                )
+                erase_embeds_list.append(variant_embeds.to(config.device))
             null_embeds = null_embeds.to(config.device)
 
             erase_from_embeds = None
@@ -403,18 +415,23 @@ class StableDiffusionESDAdapter(BaseESDAdapter):
 
         return {
             "resolution": resolution,
-            "erase_embeds": erase_embeds,
+            #changing into list changes 
+            "erase_embeds_list": erase_embeds_list,
             "null_embeds": null_embeds,
             "erase_from_embeds": erase_from_embeds,
-            "sample_prompt_embeds": erase_embeds if erase_from_embeds is None else erase_from_embeds,
+            "sample_prompt_embeds": erase_embeds_list[0] if erase_from_embeds is None else erase_from_embeds,
             "sample_negative_prompt_embeds": null_embeds,
-            "student_prompt_embeds": erase_embeds if erase_from_embeds is None else erase_from_embeds,
+            "student_prompt_embeds": erase_embeds_list[0] if erase_from_embeds is None else erase_from_embeds,
             "timestep_cond": timestep_cond,
         }
 
     def training_step(self, pipe, prepared: PreparedComponent, context: Dict[str, Any], config: ESDConfig) -> StepResult:
         run_till_timestep = random.randint(0, config.num_inference_steps - 1)
         seed = random.randint(0, 2**15)
+        # New for M2: randomly pick one phrasing's embedding for this step,
+        # so training suppresses the concept across many descriptions
+        # over the course of training, not just one.
+        erase_embeds = random.choice(context["erase_embeds_list"])
 
         prepared.use_base()
         prepared.component.eval()
@@ -437,7 +454,7 @@ class StableDiffusionESDAdapter(BaseESDAdapter):
             noise_pred_erase = prepared.component(
                 xt,
                 timestep,
-                encoder_hidden_states=context["erase_embeds"],
+                encoder_hidden_states=erase_embeds,
                 timestep_cond=context["timestep_cond"],
                 cross_attention_kwargs=None,
                 added_cond_kwargs=None,
