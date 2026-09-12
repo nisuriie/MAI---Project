@@ -31,6 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
         default="CompVis/stable-diffusion-v1-4",
     )
     parser.add_argument("--erase_concept", help="concept to erase", type=str, default="Van Gogh")
+# Edit 1: allows passing multiple alternate phrasings of the concept
+# (semantic rewordings, translations) so training can generalize beyond
+# the single literal concept name.
+    parser.add_argument("--erase_concept_variants",help="comma-separated alternate phrasings of the concept",type=str,default=None,)
     parser.add_argument("--erase_from", help="target concept to erase from", type=str, default=None)
     parser.add_argument("--num_inference_steps", help="number of denoising steps", type=int, default=50)
     parser.add_argument("--guidance_scale", help="guidance scale used to sample xt", type=float, default=3)
@@ -62,10 +66,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
+    # Edit 2:Combine the original concept with the extra variants into one list.
+    # Always include the base concept so the model still learns the literal name too.
+    variants = None
+    if args.erase_concept_variants:
+        variants = [args.erase_concept]+[v.strip() for v in args.erase_concept_variants.split(",")]
     config = ESDConfig(
         family="sd",
         base_model_id=args.basemodel_id,
         erase_concept=args.erase_concept,
+        erase_concept_variants=variants, # Pass the full list of phrasings through to training via the config object.
         erase_from=args.erase_from,
         train_method=args.train_method,
         iterations=args.iterations,
